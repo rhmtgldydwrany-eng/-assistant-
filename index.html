@@ -5,6 +5,10 @@
 <title>دستیار صوتی من</title>
 <meta name="claude:search" content="یک دستیار صوتی مدرن به زبان دری و فارسی با گفتگو، کارها، یادداشت‌ها، تایمر، حساب، پرسش درباره عکس و جستجوی انترنت. Persian voice assistant app.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#090b16">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
 <style>
 :root{--a:#7c6cff;--b:#22d3ee;--bg:#090b16;--card:#ffffff0d;--line:#ffffff1a;--ink:#f2f4ff;--dim:#9aa3c0}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -115,6 +119,7 @@ h2{font-size:16px;margin:14px 0 8px}
 <label class="card set">فقط با صدا زدن نام<input type="checkbox" id="s-wake"></label>
 <div class="card set">رنگ برنامه<div id="colors"></div></div>
 <label class="card set">اگر صدای فارسی نبود، با صدای انگلیسی بخوان<input type="checkbox" id="s-latin"></label>
+<button class="btn" id="install" hidden>📲 نصب برنامه</button>
 <button class="btn" id="test">آزمایش صدا</button>
 <button class="btn" id="check">تشخیص صدا</button>
 <div id="diag" style="white-space:pre-line;margin:8px 0;color:var(--dim)" aria-live="polite"></div>
@@ -331,6 +336,8 @@ function control(n){
 }
 function command(n){
   const c=control(n);if(c)return c;
+  const page=n.match(/^(?:صفحه |بخش )?(کارها|تنظیمات|گفتگو)(?: را)? (?:باز کن|برو)$/);
+  if(page){document.querySelector('nav button[data-p='+{کارها:'tasks',تنظیمات:'set',گفتگو:'chat'}[page[1]]+']').click();return page[1]+' باز شد'}
   if(/^(کمک|راهنما|چه کار(ها)? (کرده )?می ?توانی( بکنی)?)$/.test(n.replace(/\u200c/g,' ')))return 'ساعت و تاریخ، حساب، تایمر، کارها، یادداشت، جستجو در یوتیوب و گوگل، قصه و سؤال‌ها، پرسش درباره عکس.\nفرمان‌ها: «مترجم روشن»، «بی‌صدا شو»، «رنگ قبلی»، «توقف».';
   const d=digits(n);
   let m=d.match(/^(?:یک )?تایمر (\d+) ?(ثانیه|دقیقه|ساعت)(?: ?ای)? ?(?:بگذار|بزار|بذار|تنظیم کن|روشن کن)?$/);
@@ -436,6 +443,9 @@ COLORS.forEach(([a,b],i)=>{const x=el('button');x.type='button';x.setAttribute('
 $('test').onclick=()=>{cancel();speak('سلام، من '+S.name+' هستم.',true).then(ok=>{idle();listen();$('test').textContent=ok?'آزمایش صدا':'⚠️ صدا نیست'})};
 $('mute').onclick=()=>setVoice(!S.voice);
 $('check').onclick=diagnose;
+let installer=null;
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();installer=e;$('install').hidden=false});
+$('install').onclick=async()=>{if(!installer)return;installer.prompt();await installer.userChoice;installer=null;$('install').hidden=true};
 $('clear').onclick=()=>{cancel();chat=[];history=[];store('chat',chat);store('history',history);$('chat').replaceChildren();document.body.classList.remove('talked');$('clear').textContent='پاک شد';idle();listen()};
 $('photo').onclick=()=>$('file').click();
 $('file').onchange=async e=>{
@@ -448,7 +458,7 @@ $('dropImg').onclick=()=>{image=null;$('preview').hidden=true};
 $('web').onclick=()=>{web=!web;$('web').classList.toggle('on',web);$('web').setAttribute('aria-pressed',web);status(web?'سؤال بعدی در انترنت جستجو می‌شود':'جستجوی انترنت خاموش شد')};
 
 const ready=(window.claude?.use?window.claude.use('sample'):Promise.resolve(null)).then(async s=>{
-  ask=s;if(!s)return;
+  ask=s;if(!s){$('trchip').hidden=true;return}
   const l=await s.limits().catch(()=>({}));
   $('photo').hidden=!l.images;$('web').hidden=!l.webSearch;
 }).catch(()=>{});
@@ -458,5 +468,6 @@ window.claude?.hot?.snapshot(()=>({d:$('t').value}));
 const boot=d=>{if(d?.d)$('t').value=d.d};
 window.claude?.hot?.ready?window.claude.hot.ready(boot):boot(window.claude?.hot?.data);
 </script>
+<script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{})</script>
 </body>
 </html>
