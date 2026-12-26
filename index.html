@@ -110,11 +110,11 @@ h2{font-size:16px;margin:14px 0 8px}
 <div class="scroll">
 <h2>⚙️ تنظیمات</h2>
 <div class="card" id="keycard" style="padding:10px 14px;margin-bottom:8px" hidden>
-<label for="s-key">🔑 کلید OpenRouter (بخش هوشمند)</label>
-<form class="add" id="keyform" style="margin:8px 0"><input type="password" id="s-key" dir="ltr" placeholder="sk-or-…" autocomplete="off"><button class="btn">ذخیره</button></form>
+<label for="s-key">🔑 کلید Groq یا OpenRouter (بخش هوشمند)</label>
+<form class="add" id="keyform" style="margin:8px 0"><input type="password" id="s-key" dir="ltr" placeholder="gsk_… یا sk-or-…" autocomplete="off"><button class="btn">ذخیره</button></form>
 <button type="button" class="btn" id="keydel" hidden>پاک کردن کلید</button>
 <div id="keymsg" style="color:var(--dim);font-size:14px;margin-top:6px" aria-live="polite"></div>
-<div style="color:var(--dim);font-size:13px">کلید فقط در همین گوشی ذخیره می‌شود. حرف‌های شما برای جواب دادن به OpenRouter فرستاده می‌شود؛ چیز خصوصی نگویید.</div>
+<div style="color:var(--dim);font-size:13px">کلید فقط در همین گوشی ذخیره می‌شود. حرف‌های شما برای جواب دادن به همان سرویس فرستاده می‌شود؛ چیز خصوصی نگویید.</div>
 </div>
 <label class="card set">نام دستیار<input type="text" id="s-name" maxlength="20"></label>
 <label class="card set">نام شما<input type="text" id="s-user" maxlength="30"></label>
@@ -401,7 +401,7 @@ async function handle(said){
     if(out==null){
       await ready;
       if(id!==turn)return;
-      if(!ask)out=$('keycard').hidden?'بخش هوشمند اینجا در دسترس نیست. ساعت، تاریخ، حساب و «بگو…» کار می‌کنند.':'برای این سؤال، اول در «تنظیمات» کلید OpenRouter را بزنید.';
+      if(!ask)out=$('keycard').hidden?'بخش هوشمند اینجا در دسترس نیست. ساعت، تاریخ، حساب و «بگو…» کار می‌کنند.':'برای این سؤال، اول در «تنظیمات» کلید Groq یا OpenRouter را بزنید.';
       else{
         const translating=tr&&!img;
         const msgs=translating?[{role:'user',content:'Translate into English. If it is already English, translate into simple Dari. Reply with the translation only, no notes.\n\n'+said}]:history.concat({role:'user',content:said});
@@ -436,35 +436,44 @@ async function handle(said){
 }
 
 /* کلید شخصی: وقتی برنامه بیرون از Claude باز است */
-const API='https://openrouter.ai/api/v1';
+/* هر سرویس از ابتدای کلیدش شناخته می‌شود */
+const SERVICES=[
+  {name:'Groq',prefix:'gsk_',api:'https://api.groq.com/openai/v1',check:'/models',models:['openai/gpt-oss-120b','openai/gpt-oss-20b'],images:false},
+  {name:'OpenRouter',prefix:'sk-or-',api:'https://openrouter.ai/api/v1',check:'/key',models:['openrouter/free'],images:true}
+];
+const serviceOf=k=>SERVICES.find(x=>k.startsWith(x.prefix));
 let hosted=false;
 const fail=(say,code)=>Object.assign(new Error(say),{say,code});
-async function call(path,key,body,signal){
+async function call(sv,path,key,body,signal){
   let r;
-  try{r=await fetch(API+path,{method:body?'POST':'GET',signal,headers:{Authorization:'Bearer '+key,...body&&{'Content-Type':'application/json'}},body:body&&JSON.stringify(body)})}
-  catch(e){if(e.name==='AbortError')throw e;throw fail('به OpenRouter وصل نشد. انترنت را ببینید.')}
-  const j=await r.json().catch(()=>({})),code=j.error?.code||r.status;
+  try{r=await fetch(sv.api+path,{method:body?'POST':'GET',signal,headers:{Authorization:'Bearer '+key,...body&&{'Content-Type':'application/json'}},body:body&&JSON.stringify(body)})}
+  catch(e){if(e.name==='AbortError')throw e;throw fail('به '+sv.name+' وصل نشد. انترنت را ببینید.')}
+  const j=await r.json().catch(()=>({})),code=Number(j.error?.code)||r.status;
   if(r.ok&&!j.error)return j;
   if(code===401)throw fail('کلید درست نیست. آن را در تنظیمات دوباره بزنید.',code);
   if(code===429)throw fail('سهمیه رایگان پر شده است. بعداً کوشش کنید.',code);
-  if(code===403)throw fail('OpenRouter اجازه نداد. شاید از منطقه شما در دسترس نیست.',code);
-  throw fail('OpenRouter جواب نداد (خطای '+code+'). دوباره کوشش کنید.',code);
+  if(code===403)throw fail(sv.name+' اجازه نداد. شاید از منطقه شما در دسترس نیست.',code);
+  throw fail(sv.name+' جواب نداد (خطای '+code+'). دوباره کوشش کنید.',code);
 }
 const dataUrl=b=>new Promise((ok,no)=>{const f=new FileReader();f.onload=()=>ok(f.result);f.onerror=no;f.readAsDataURL(b)});
-function router(key){
+function connect(sv,key){
   const f=async(input,opt={})=>{
     const msgs=typeof input==='string'?[{role:'user',content:input}]:input.map(m=>({...m}));
     if(opt.images){const last=msgs[msgs.length-1];last.content=[{type:'text',text:last.content},{type:'image_url',image_url:{url:await dataUrl(opt.images[0])}}]}
-    let tools=opt.tools;
+    let tools=opt.tools,pick=0;
     for(let step=0;step<4;step++){
-      const body={model:'openrouter/free',messages:msgs};
+      const body={model:sv.models[pick],messages:msgs};
       if(tools)body.tools=tools.map(t=>({type:'function',function:{name:t.name,description:t.description,parameters:t.inputSchema}}));
       let j;
-      try{j=await call('/chat/completions',key,body,opt.signal)}
-      catch(e){if(tools&&!step&&(e.code===400||e.code===404)){tools=null;continue}throw e}
+      try{j=await call(sv,'/chat/completions',key,body,opt.signal)}
+      catch(e){
+        if((e.code===404||e.code===429)&&pick+1<sv.models.length){pick++;step--;continue}
+        if(tools&&!step&&(e.code===400||e.code===404)){tools=null;continue}
+        throw e;
+      }
       const m=j.choices?.[0]?.message||{};
       if(tools&&m.tool_calls?.length){
-        msgs.push(m);
+        msgs.push({role:'assistant',content:m.content||'',tool_calls:m.tool_calls});
         for(const c of m.tool_calls){
           let out;
           try{out=await tools.find(t=>t.name===c.function.name).execute(JSON.parse(c.function.arguments||'{}'))}catch(e){out='نشد'}
@@ -478,12 +487,12 @@ function router(key){
     }
     return {text:'انجام شد'};
   };
-  f.limits=async()=>({images:true});
+  f.limits=async()=>({images:sv.images});
   return f;
 }
 const getKey=()=>{try{return localStorage.getItem('apikey')||''}catch(e){return ''}};
 async function smart(){
-  if(!hosted){const k=getKey();ask=k?router(k):null;$('keycard').hidden=false;$('keydel').hidden=!k;$('s-key').placeholder=k?'کلید ذخیره شده است':'sk-or-…'}
+  if(!hosted){const k=getKey(),sv=serviceOf(k);ask=sv?connect(sv,k):null;$('keycard').hidden=false;$('keydel').hidden=!k;$('s-key').placeholder=k?'کلید '+(sv?.name||'')+' ذخیره شده است':'gsk_… یا sk-or-…'}
   $('trchip').hidden=!ask;
   if(!ask&&tr)setTr(false);
   document.querySelectorAll('#chips [data-smart]').forEach(b=>b.hidden=!ask);
@@ -493,10 +502,12 @@ async function smart(){
 $('keyform').onsubmit=async e=>{
   e.preventDefault();
   const k=$('s-key').value.trim();if(!k)return;
+  const sv=serviceOf(k);
+  if(!sv){$('keymsg').textContent='❌ کلید Groq با gsk_ و کلید OpenRouter با sk-or- شروع می‌شود. دوباره کاپی کنید.';return}
   $('keymsg').textContent='در حال آزمایش کلید…';
-  try{await call('/key',k)}catch(x){$('keymsg').textContent='❌ '+x.say;return}
+  try{await call(sv,sv.check,k)}catch(x){$('keymsg').textContent='❌ '+x.say;return}
   try{localStorage.setItem('apikey',k)}catch(x){$('keymsg').textContent='❌ ذخیره نشد. حالت ناشناس Chrome را ببندید.';return}
-  $('s-key').value='';$('keymsg').textContent='✅ کلید درست است. بخش هوشمند روشن شد.';smart();
+  $('s-key').value='';$('keymsg').textContent='✅ کلید '+sv.name+' درست است. بخش هوشمند روشن شد.';smart();
 };
 $('keydel').onclick=()=>{try{localStorage.removeItem('apikey')}catch(e){}$('keymsg').textContent='کلید پاک شد';smart()};
 
